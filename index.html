@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Multi-Ball Pong</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap">
+<style>
+:root{--bg:#e8e8e3;--fg:#141414;--mut:#5c5c5c;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101010;--fg:#f0f0f0;--mut:#9a9a9a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101010;--fg:#f0f0f0;--mut:#9a9a9a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:"Press Start 2P","Courier New",monospace;display:flex;align-items:center;justify-content:center}
+.wrap{width:min(100%,800px);padding:12px;box-sizing:border-box}
+.screen{position:relative;background:#000;line-height:0;border:3px solid var(--fg)}
+canvas{width:100%;height:auto;display:block;touch-action:none;cursor:none}
+.hud{display:flex;justify-content:space-between;margin-top:14px;font-size:clamp(8px,2vw,12px);color:var(--mut)}
+.ov{position:absolute;inset:16% 0 0 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:rgba(0,0,0,.78);color:#fff;text-align:center;line-height:1.7;padding:16px;cursor:pointer}
+.ov h1{margin:0;font-size:clamp(26px,9vw,60px);font-weight:400}
+.ov p{margin:0;font-size:clamp(8px,1.9vw,12px)}
+.blink{animation:b 1s steps(1) infinite}
+@keyframes b{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.blink{animation:none}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script>
+const {useState,useRef,useEffect}=React,h=React.createElement;
+const W=800,H=600,WALL=8,PW=12,PH=84,BS=12,LX=32,RX=W-32-PW,WIN=5,PS=560,AS=330,BASE=380,MAXV=760;
+const DIG=["111101101101111","010110010010111","111001111100111","111001111001111","101101111001001","111100111001111"];
+const keys={};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+let ac;
+function unlock(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
+function beep(f,d){if(!ac)return;try{const o=ac.createOscillator(),g=ac.createGain();o.type="square";o.frequency.value=f;g.gain.value=.05;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
+
+function mkBall(dir,i,n){const a=(Math.random()-.5)*.9;return{x:W/2-BS/2,y:H/2+(i-(n-1)/2)*90-BS/2,speed:BASE,vx:Math.cos(a)*BASE*dir,vy:Math.sin(a)*BASE,wait:1}}
+function newGame(){return{py:H/2-PH/2,ay:H/2-PH/2,tgt:null,err:0,t:0,running:false,over:false,winner:null,score:{p:0,a:0},balls:[mkBall(Math.random()<.5?1:-1,0,1)]}}
+
+function bounce(b,py,dir,nx){
+  const r=clamp((b.y+BS/2-py-PH/2)/(PH/2+BS/2),-1,1),a=r*1.05;
+  b.speed=Math.min(b.speed*1.06,MAXV);
+  b.vx=Math.cos(a)*b.speed*dir;b.vy=Math.sin(a)*b.speed;b.x=nx;beep(459,.08);
+}
+
+function step(G,dt,onScore){
+  const d=((keys.ArrowDown||keys.KeyS)?1:0)-((keys.ArrowUp||keys.KeyW)?1:0);
+  if(d){G.py+=d*PS*dt;G.tgt=null}
+  else if(G.tgt!=null)G.py+=clamp(G.tgt-G.py-PH/2,-PS*dt,PS*dt);
+  G.py=clamp(G.py,WALL,H-WALL-PH);
+  // AI: follow the ball that will reach its side soonest, with limited speed and aim error
+  let tb=null,best=1e9;
+  for(const b of G.balls)if(b.wait<=0&&b.vx>0&&b.x<RX){const t=(RX-b.x)/b.vx;if(t<best){best=t;tb=b}}
+  const tg=tb&&tb.x>W*.3?tb.y+BS/2+G.err:H/2,e=tg-G.ay-PH/2;
+  if(Math.abs(e)>6)G.ay+=clamp(e,-AS*dt,AS*dt);
+  G.ay=clamp(G.ay,WALL,H-WALL-PH);
+  const out=[];
+  for(const b of G.balls){
+    if(b.wait>0){b.wait-=dt;continue}
+    b.x+=b.vx*dt;b.y+=b.vy*dt;
+    if(b.y<WALL){b.y=WALL;b.vy=Math.abs(b.vy);beep(226,.05)}
+    else if(b.y>H-WALL-BS){b.y=H-WALL-BS;b.vy=-Math.abs(b.vy);beep(226,.05)}
+    const hit=py=>b.y+BS>=py&&b.y<=py+PH;
+    if(b.vx<0&&b.x<=LX+PW&&b.x>=LX-BS/2&&hit(G.py)){bounce(b,G.py,1,LX+PW);G.err=(Math.random()-.5)*PH*.8}
+    else if(b.vx>0&&b.x+BS>=RX&&b.x+BS<=RX+PW+BS/2&&hit(G.ay))bounce(b,G.ay,-1,RX-BS);
+    if(b.x+BS<0)out.push([b,"a"]);else if(b.x>W)out.push([b,"p"]);
+  }
+  // A point removes the scoring ball and serves two: balls in play = 1 + total points
+  for(const[b,who]of out){
+    G.balls.splice(G.balls.indexOf(b),1);G.score[who]++;beep(490,.25);
+    if(G.score[who]>=WIN){G.over=true;G.winner=who;break}
+    const dir=who==="p"?1:-1;
+    G.balls.push(mkBall(dir,0,2),mkBall(-dir,1,2));
+  }
+  if(out.length)onScore(G);
+}
+
+function num(c,n,x,y){const s=DIG[n];for(let i=0;i<15;i++)if(s[i]==="1")c.fillRect(x+i%3*10,y+(i/3|0)*10,10,10)}
+function draw(c,G){
+  c.fillStyle="#000";c.fillRect(0,0,W,H);c.fillStyle="#fff";
+  c.fillRect(0,0,W,WALL);c.fillRect(0,H-WALL,W,WALL);
+  for(let y=WALL+8;y<H-WALL;y+=32)c.fillRect(W/2-3,y,6,16);
+  c.fillRect(LX,G.py,PW,PH);c.fillRect(RX,G.ay,PW,PH);
+  for(const b of G.balls)if(b.wait<=0||Math.floor(G.t*6)%2)c.fillRect(b.x,b.y,BS,BS);
+  num(c,G.score.p,W/2-120,WALL+22);num(c,G.score.a,W/2+90,WALL+22);
+}
+
+function App(){
+  const[ui,setUi]=useState({phase:"title",balls:1,winner:null});
+  const cv=useRef(null),G=useRef(null);
+  if(!G.current)G.current=newGame();
+  const sync=g=>setUi({phase:g.over?"over":"play",balls:g.balls.length,winner:g.winner});
+  const start=()=>{unlock();G.current=newGame();G.current.running=true;sync(G.current)};
+  useEffect(()=>{
+    const c=cv.current.getContext("2d");let raf,last=performance.now();
+    const loop=now=>{
+      const dt=Math.min((now-last)/1e3,1/40);last=now;
+      const g=G.current;g.t+=dt;
+      if(g.running&&!g.over)step(g,dt,sync);
+      draw(c,g);raf=requestAnimationFrame(loop);
+    };
+    raf=requestAnimationFrame(loop);
+    const kd=e=>{
+      if(["ArrowUp","ArrowDown","Space"].includes(e.code))e.preventDefault();
+      keys[e.code]=true;
+      const g=G.current;
+      if((e.code==="Space"||e.code==="Enter")&&(!g.running||g.over))start();
+    };
+    const ku=e=>{keys[e.code]=false};
+    addEventListener("keydown",kd);addEventListener("keyup",ku);
+    return()=>{cancelAnimationFrame(raf);removeEventListener("keydown",kd);removeEventListener("keyup",ku)};
+  },[]);
+  const pm=e=>{const r=cv.current.getBoundingClientRect();G.current.tgt=(e.clientY-r.top)*H/r.height};
+  const over=ui.phase==="over",s=G.current.score;
+  return h("div",{className:"wrap"},
+    h("div",{className:"screen"},
+      h("canvas",{ref:cv,width:W,height:H,onPointerMove:pm,onPointerDown:pm}),
+      ui.phase!=="play"&&h("div",{className:"ov",onPointerDown:start},
+        h("h1",null,over?(ui.winner==="p"?"You win!":"AI wins"):"Pong"),
+        h("p",null,over?"Final score: "+s.p+" to "+s.a:"Every point adds one more ball."),
+        h("p",null,over?"First to 5 takes the match.":"First to 5 points wins."),
+        h("p",null,"Move with W/S, the arrow keys, or drag."),
+        h("p",{className:"blink"},"Press space or tap to "+(over?"play again":"start"))
+      )
+    ),
+    h("div",{className:"hud"},h("span",null,"You"),h("span",null,"Balls in play: "+ui.balls),h("span",null,"AI"))
+  );
+}
+ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+</script>
+</body>
+</html>
