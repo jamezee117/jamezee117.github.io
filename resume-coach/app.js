@@ -42,6 +42,18 @@
   let selectedFile = null;
   let objectUrl = null;
   let resumeReviewStarted = false;
+  let activeCoachKey = null;
+  let coachSwitchQueue = Promise.resolve();
+
+  function activateCoach(key) {
+    const switchTask = coachSwitchQueue.then(async function () {
+      const otherCoach = key === 'interview' ? resumeCoach : interviewCoach;
+      if (otherCoach) await otherCoach.close();
+      activeCoachKey = key;
+    });
+    coachSwitchQueue = switchTask.catch(function () {});
+    return switchTask;
+  }
 
   function formatBytes(bytes) {
     return bytes < 1024 * 1024
@@ -89,7 +101,9 @@
 
   function createCoach(elements, options) {
     let manager = null;
+    let managerGeneration = 0;
     let connectPromise = null;
+    let activationPending = false;
     let answerWaiter = null;
     let videoStream = null;
     const renderedMessages = new Map();
@@ -149,16 +163,28 @@
 
     async function connect() {
       if (connectPromise) return connectPromise;
-      if (manager && manager.getConnectionState() === 'connected') return;
+      if (manager && manager.getConnectionState() === 'connected' && activeCoachKey === options.key) return;
 
       connectPromise = (async function () {
         setConnectionState('connecting');
+        activationPending = true;
+        try {
+          await activateCoach(options.key);
+        } finally {
+          activationPending = false;
+        }
+        if (manager && manager.getConnectionState() === 'connected') {
+          await manager.disconnect();
+        }
         if (!manager) {
           const sdk = await import(SDK_URL);
+          const thisGeneration = ++managerGeneration;
+          const isCurrentManager = () => thisGeneration === managerGeneration;
           manager = await sdk.createAgentManager(AGENT_ID, {
             auth: { type: 'key', clientKey: CLIENT_KEY },
             callbacks: {
               onSrcObjectReady(stream) {
+                if (!isCurrentManager()) return;
                 videoStream = stream;
                 elements.video.src = '';
                 elements.video.srcObject = stream;
@@ -167,6 +193,7 @@
                 elements.video.play().catch(function () {});
               },
               onVideoStateChange(state) {
+                if (!isCurrentManager()) return;
                 if (state === 'STOP') {
                   elements.video.srcObject = null;
                   elements.video.src = manager && manager.agent.idle_video ? manager.agent.idle_video : '';
@@ -176,6 +203,7 @@
                 }
               },
               onConnectionStateChange(state, reason) {
+                if (!isCurrentManager()) return;
                 setConnectionState(state, reason);
                 if (state === 'disconnected' || state === 'closed' || state === 'fail') {
                   elements.video.srcObject = null;
@@ -185,8 +213,11 @@
                   elements.placeholder.hidden = false;
                 }
               },
-              onNewMessage: handleNewMessages,
+              onNewMessage(messages, type) {
+                if (isCurrentManager()) handleNewMessages(messages, type);
+              },
               onError(error) {
+                if (!isCurrentManager()) return;
                 elements.status.textContent = error && error.message
                   ? 'Coach connection issue: ' + error.message
                   : 'The coach had a connection issue. Try again.';
@@ -246,10 +277,44 @@
     }
 
     async function restart() {
-      if (manager && manager.getConnectionState() === 'connected') {
-        await manager.disconnect();
-      }
+      await close();
       await connect();
+    }
+
+    async function close() {
+      if (connectPromise && !activationPending) {
+        try {
+          await connectPromise;
+        } catch (error) {
+          // The session can still be switched away from when connection failed.
+        }
+      }
+      if (answerWaiter) {
+        const waiter = answerWaiter;
+        answerWaiter = null;
+        clearTimeout(waiter.timer);
+        waiter.reject(new Error('The coach session was closed.'));
+      }
+      if (options.onClose) await options.onClose(manager);
+      if (manager) {
+        const state = manager.getConnectionState();
+        if (state !== 'new' && state !== 'disconnected' && state !== 'closed') {
+          await manager.disconnect().catch(function () {});
+        }
+      }
+      managerGeneration += 1;
+      manager = null;
+      videoStream = null;
+      if (elements.chatInput && elements.sendButton) {
+        elements.chatInput.disabled = true;
+        elements.sendButton.disabled = true;
+      }
+      if (showTranscript) {
+        elements.chatLog.replaceChildren(elements.emptyChat);
+        elements.emptyChat.hidden = false;
+        renderedMessages.clear();
+      }
+      if (activeCoachKey === options.key) activeCoachKey = null;
     }
 
     function getManager() {
@@ -260,7 +325,7 @@
       connect().catch(function () {});
     });
 
-    return { connect, ask, restart, getManager };
+    return { connect, ask, restart, close, getManager };
   }
 
   const interviewCoach = createCoach({
@@ -274,9 +339,12 @@
     emptyChat,
     micButton,
     micHelp
+  }, {
+    key: 'interview',
+    onClose: stopInterviewMicrophone
   });
 
-  const resumeCoach = createCoach(RESUME_ELEMENTS);
+  const resumeCoach = createCoach(RESUME_ELEMENTS, { key: 'resume' });
 
   chatForm.addEventListener('submit', async function (event) {
     event.preventDefault();
@@ -289,8 +357,10 @@
       await interviewCoach.ask(message);
     } catch (error) {
       console.error('D-ID message failed:', error);
-      $('connection-status').textContent = 'Message not sent. Try again when your coach is connected.';
-      document.querySelector('#interview .video-status').classList.add('error');
+      if (activeCoachKey === 'interview') {
+        $('connection-status').textContent = 'Message not sent. Try again when your coach is connected.';
+        document.querySelector('#interview .video-status').classList.add('error');
+      }
     } finally {
       const manager = interviewCoach.getManager();
       const connected = manager && manager.getConnectionState() === 'connected';
@@ -476,17 +546,21 @@
     }
   });
 
-  function stopInterviewMicrophone() {
+  async function stopInterviewMicrophone() {
     if (!interviewMicStream) return;
     const manager = interviewCoach.getManager();
-    if (manager) manager.unpublishMicrophoneStream().catch(function () {});
+    if (manager) await manager.unpublishMicrophoneStream().catch(function () {});
     interviewMicStream.getTracks().forEach((track) => track.stop());
     interviewMicStream = null;
+    micButton.classList.remove('active');
+    micButton.innerHTML = '<span aria-hidden="true">●</span> Enable mic';
+    micButton.disabled = true;
+    micHelp.textContent = 'Use your voice if supported, or type your answer below.';
   }
 
   window.addEventListener('pagehide', function () {
     clearPreviewUrl();
-    stopInterviewMicrophone();
+    stopInterviewMicrophone().catch(function () {});
     const interviewManager = interviewCoach.getManager();
     const resumeManager = resumeCoach.getManager();
     if (interviewManager) interviewManager.disconnect().catch(function () {});
