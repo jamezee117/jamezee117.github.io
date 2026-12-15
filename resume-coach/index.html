@@ -129,50 +129,74 @@
           <p class="heading-aside">Upload a resume image. The AI coach will read the text, review it for your target role, and suggest improvements.</p>
         </div>
 
-        <div class="resume-card">
-          <div class="resume-card-intro">
-            <span class="step-number">01</span>
+        <div class="interview-card resume-coach-card">
+          <div class="interview-card-top">
             <div>
-              <p class="panel-eyebrow">AI RESUME REVIEW</p>
-              <h3>Get clear, practical suggestions.</h3>
+              <span class="live-label"><i></i> DEDICATED VIDEO RESUME COACH</span>
+              <h3>A separate space for resume feedback.</h3>
+              <p>This coach has its own D-ID connection and conversation, separate from interview practice.</p>
+            </div>
+            <button class="button button-light" id="resume-connect-coach" type="button">Connect resume coach <span aria-hidden="true">↗</span></button>
+          </div>
+
+          <div class="interview-grid resume-grid">
+            <div class="video-stage resume-video-stage">
+              <div class="video-placeholder" id="resume-video-placeholder">
+                <div class="placeholder-orbit"></div>
+                <div class="placeholder-avatar"><span>☺</span><i>✦</i></div>
+                <p>Your resume coach will appear here</p>
+                <span class="placeholder-caption">Connect to start a separate session</span>
+              </div>
+              <video id="resume-coach-video" autoplay playsinline aria-label="Video resume coach" hidden></video>
+              <div class="video-status" id="resume-video-status"><i id="resume-connection-dot"></i><span id="resume-connection-status" role="status" aria-live="polite">Not connected yet</span></div>
+            </div>
+
+            <div class="resume-workspace">
+              <div class="resume-card-intro">
+                <span class="step-number">01</span>
+                <div>
+                  <p class="panel-eyebrow">AI RESUME REVIEW</p>
+                  <h3>Get clear, practical suggestions.</h3>
+                </div>
+              </div>
+              <p class="resume-intro-copy">Add a readable image of your resume, check the text the page finds, and tell your resume coach what role you’re aiming for.</p>
+
+              <label class="upload-zone" id="drop-zone" for="resume-image">
+                <input id="resume-image" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="upload-help">
+                <span class="upload-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+                <strong>Choose a resume image</strong>
+                <span class="upload-hint">or drag and drop it here</span>
+                <span class="file-types">PNG, JPG, or WEBP · up to 8 MB</span>
+              </label>
+              <p class="help-text" id="upload-help">Use a clear image. The image is read in your browser; the extracted text is sent to D-ID only when you choose “Analyze my resume.” Remove contact details before sending.</p>
+
+              <div class="preview-card" id="preview-card" hidden>
+                <div class="preview-image-wrap"><img id="resume-preview" alt="Preview of the selected resume image"></div>
+                <div class="preview-details"><strong id="file-name">Resume image</strong><span id="file-size"></span></div>
+                <button class="text-button" id="remove-image" type="button">Remove image</button>
+              </div>
+
+              <div class="resume-fields">
+                <label for="target-role">Target role <span>helps tailor the suggestions</span></label>
+                <input id="target-role" type="text" maxlength="120" placeholder="For example: Marketing internship">
+              </div>
+
+              <label class="text-label" for="resume-text">Resume text <span>Review and correct any reading mistakes</span></label>
+              <textarea id="resume-text" class="resume-textarea" rows="9" maxlength="6000" placeholder="Choose an image and select “Read resume text,” or paste your resume text here. Edit it before asking the resume coach for suggestions."></textarea>
+              <div class="resume-actions">
+                <button class="button button-coral" id="read-image" type="button" disabled>Read resume text <span aria-hidden="true">→</span></button>
+                <button class="button button-dark" id="analyze-resume" type="button" disabled>Analyze my resume <span aria-hidden="true">✦</span></button>
+                <span class="ocr-status" id="ocr-status" role="status" aria-live="polite">Choose a resume image to begin.</span>
+              </div>
+
+              <article class="feedback-panel" id="feedback-panel" aria-live="polite" hidden>
+                <div class="feedback-heading"><span class="feedback-icon" aria-hidden="true">✦</span><div><p class="panel-eyebrow">YOUR AI FEEDBACK</p><h3>Resume suggestions</h3></div></div>
+                <div class="feedback-copy" id="feedback-copy"></div>
+              </article>
             </div>
           </div>
-          <p class="resume-intro-copy">Add a readable image of your resume, check the text the page finds, and tell the coach what role you’re aiming for. Your resume is analyzed by the same D-ID AI coach.</p>
-
-          <label class="upload-zone" id="drop-zone" for="resume-image">
-            <input id="resume-image" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="upload-help">
-            <span class="upload-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </span>
-            <strong>Choose a resume image</strong>
-            <span class="upload-hint">or drag and drop it here</span>
-            <span class="file-types">PNG, JPG, or WEBP · up to 8 MB</span>
-          </label>
-          <p class="help-text" id="upload-help">Use a clear image. The image is read in your browser; the extracted text is sent to D-ID only when you choose “Analyze my resume.” Remove contact details before sending.</p>
-
-          <div class="preview-card" id="preview-card" hidden>
-            <div class="preview-image-wrap"><img id="resume-preview" alt="Preview of the selected resume image"></div>
-            <div class="preview-details"><strong id="file-name">Resume image</strong><span id="file-size"></span></div>
-            <button class="text-button" id="remove-image" type="button">Remove image</button>
-          </div>
-
-          <div class="resume-fields">
-            <label for="target-role">Target role <span>helps tailor the suggestions</span></label>
-            <input id="target-role" type="text" maxlength="120" placeholder="For example: Marketing internship">
-          </div>
-
-          <label class="text-label" for="resume-text">Resume text <span>Review and correct any reading mistakes</span></label>
-          <textarea id="resume-text" class="resume-textarea" rows="9" maxlength="6000" placeholder="Choose an image and select “Read resume text,” or paste your resume text here. Edit it before asking the AI coach for suggestions."></textarea>
-          <div class="resume-actions">
-            <button class="button button-coral" id="read-image" type="button" disabled>Read resume text <span aria-hidden="true">→</span></button>
-            <button class="button button-dark" id="analyze-resume" type="button" disabled>Analyze my resume <span aria-hidden="true">✦</span></button>
-            <span class="ocr-status" id="ocr-status" role="status" aria-live="polite">Choose a resume image to begin.</span>
-          </div>
-
-          <article class="feedback-panel" id="feedback-panel" aria-live="polite" hidden>
-            <div class="feedback-heading"><span class="feedback-icon" aria-hidden="true">✦</span><div><p class="panel-eyebrow">YOUR AI FEEDBACK</p><h3>Resume suggestions</h3></div></div>
-            <div class="feedback-copy" id="feedback-copy"></div>
-          </article>
         </div>
       </div>
     </section>

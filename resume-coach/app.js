@@ -29,24 +29,19 @@
   const sendButton = $('send-chat');
   const chatLog = $('chat-log');
   const emptyChat = $('empty-chat');
-  const video = $('coach-video');
-  const videoPlaceholder = $('video-placeholder');
-  const connectionStatus = $('connection-status');
-  const connectionIndicator = document.querySelector('.video-status');
-
+  const resumeConnectButton = $('resume-connect-coach');
+  const RESUME_ELEMENTS = {
+    video: $('resume-coach-video'),
+    placeholder: $('resume-video-placeholder'),
+    status: $('resume-connection-status'),
+    statusPill: $('resume-video-status'),
+    connectButton: resumeConnectButton,
+    buttonText: 'Connect resume coach'
+  };
+  let interviewMicStream = null;
   let selectedFile = null;
   let objectUrl = null;
-  let agentManager = null;
-  let connectPromise = null;
-  let answerWaiter = null;
-  let quietResumeReview = false;
-  let microphoneStream = null;
-  let agentStream = null;
-  const renderedMessages = new Map();
-
-  function setOcrStatus(message) {
-    ocrStatus.textContent = message;
-  }
+  let resumeReviewStarted = false;
 
   function formatBytes(bytes) {
     return bytes < 1024 * 1024
@@ -54,15 +49,15 @@
       : (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
+  function setOcrStatus(message) {
+    ocrStatus.textContent = message;
+  }
+
   function clearPreviewUrl() {
     if (objectUrl) {
       URL.revokeObjectURL(objectUrl);
       objectUrl = null;
     }
-  }
-
-  function updateAnalyzeButton() {
-    analyzeButton.disabled = !resumeText.value.trim() || resumeText.value.length > RESUME_LIMIT || analyzeButton.dataset.busy === 'true';
   }
 
   function useFile(file) {
@@ -88,162 +83,200 @@
     setOcrStatus('Image ready. Select “Read resume text” to continue.');
   }
 
-  function setConnectionState(state, reason) {
-    const names = {
-      new: 'Not connected yet',
-      connecting: 'Connecting to your coach…',
-      connected: 'Your coach is here',
-      completed: 'Session complete',
-      disconnecting: 'Ending session…',
-      disconnected: reason === 'inactivity' ? 'Session ended after inactivity' : 'Session disconnected',
-      closed: 'Session closed',
-      fail: 'Could not connect to the coach'
-    };
-    connectionStatus.textContent = names[state] || 'Coach status: ' + state;
-    connectionIndicator.classList.toggle('connected', state === 'connected');
-    connectionIndicator.classList.toggle('error', state === 'fail');
-    const connected = state === 'connected';
-    connectButton.disabled = state === 'connecting' || state === 'disconnecting';
-    connectButton.innerHTML = connected
-      ? 'Connected <span aria-hidden="true">✓</span>'
-      : 'Connect coach <span aria-hidden="true">↗</span>';
-    chatInput.disabled = !connected;
-    sendButton.disabled = !connected;
-    if (connected) {
-      micHelp.textContent = agentManager && agentManager.agent.avatar && agentManager.agent.avatar.type === 'expressive'
-        ? 'You can speak with your coach or type an answer below.'
-        : 'Voice input is not enabled for this agent. Type your answer below.';
-    }
+  function updateAnalyzeButton() {
+    analyzeButton.disabled = !resumeText.value.trim() || resumeText.value.length > RESUME_LIMIT || analyzeButton.dataset.busy === 'true';
   }
 
-  function renderMessage(message) {
-    if (!message || !message.id || typeof message.content !== 'string') return null;
-    const role = message.role === 'assistant' ? 'assistant' : 'user';
-    let bubble = renderedMessages.get(message.id);
-    if (!bubble) {
-      if (emptyChat) emptyChat.hidden = true;
-      bubble = document.createElement('div');
-      bubble.className = 'chat-message ' + role;
-      bubble.setAttribute('data-message-id', message.id);
-      chatLog.appendChild(bubble);
-      renderedMessages.set(message.id, bubble);
+  function createCoach(elements, options) {
+    let manager = null;
+    let connectPromise = null;
+    let answerWaiter = null;
+    let videoStream = null;
+    const renderedMessages = new Map();
+    const showTranscript = Boolean(elements.chatLog);
+
+    function setConnectionState(state, reason) {
+      const names = {
+        new: 'Not connected yet',
+        connecting: 'Connecting to your coach…',
+        connected: 'Your coach is here',
+        completed: 'Session complete',
+        disconnecting: 'Ending session…',
+        disconnected: reason === 'inactivity' ? 'Session ended after inactivity' : 'Session disconnected',
+        closed: 'Session closed',
+        fail: 'Could not connect to the coach'
+      };
+      elements.status.textContent = names[state] || 'Coach status: ' + state;
+      elements.statusPill.classList.toggle('connected', state === 'connected');
+      elements.statusPill.classList.toggle('error', state === 'fail');
+      elements.connectButton.disabled = state === 'connecting' || state === 'disconnecting';
+      elements.connectButton.innerHTML = state === 'connected'
+        ? 'Connected <span aria-hidden="true">✓</span>'
+        : (elements.buttonText || 'Connect coach') + ' <span aria-hidden="true">↗</span>';
+      if (elements.chatInput && elements.sendButton) {
+        elements.chatInput.disabled = state !== 'connected';
+        elements.sendButton.disabled = state !== 'connected';
+      }
     }
-    bubble.textContent = message.content;
-    chatLog.scrollTop = chatLog.scrollHeight;
-    return bubble;
-  }
 
-  function handleNewMessages(messages, type) {
-    const latest = messages && messages[messages.length - 1];
-    if (!latest) return;
-    if (!quietResumeReview) renderMessage(latest);
-    if (type === 'answer' && latest.role === 'assistant' && answerWaiter) {
-      const waiter = answerWaiter;
-      answerWaiter = null;
-      clearTimeout(waiter.timer);
-      waiter.resolve(latest.content || 'The coach replied without text.');
+    function renderMessage(message) {
+      if (!message || !message.id || typeof message.content !== 'string') return;
+      const role = message.role === 'assistant' ? 'assistant' : 'user';
+      let bubble = renderedMessages.get(message.id);
+      if (!bubble) {
+        if (elements.emptyChat) elements.emptyChat.hidden = true;
+        bubble = document.createElement('div');
+        bubble.className = 'chat-message ' + role;
+        bubble.setAttribute('data-message-id', message.id);
+        elements.chatLog.appendChild(bubble);
+        renderedMessages.set(message.id, bubble);
+      }
+      bubble.textContent = message.content;
+      elements.chatLog.scrollTop = elements.chatLog.scrollHeight;
     }
-  }
 
-  async function ensureConnected() {
-    if (connectPromise) return connectPromise;
-    if (agentManager && agentManager.getConnectionState() === 'connected') return;
+    function handleNewMessages(messages, type) {
+      const latest = messages && messages[messages.length - 1];
+      if (!latest) return;
+      if (showTranscript) renderMessage(latest);
+      if (type === 'answer' && latest.role === 'assistant' && answerWaiter) {
+        const waiter = answerWaiter;
+        answerWaiter = null;
+        clearTimeout(waiter.timer);
+        waiter.resolve(latest.content || 'The coach replied without text.');
+      }
+    }
 
-    connectPromise = (async function () {
-      setConnectionState('connecting');
-      if (!agentManager) {
-        const sdk = await import(SDK_URL);
-        agentManager = await sdk.createAgentManager(AGENT_ID, {
-          auth: { type: 'key', clientKey: CLIENT_KEY },
-          callbacks: {
-            onSrcObjectReady(stream) {
-              agentStream = stream;
-              video.src = '';
-              video.srcObject = stream;
-              video.hidden = false;
-              videoPlaceholder.hidden = true;
-              video.play().catch(function () {});
-            },
-            onVideoStateChange(state) {
-              if (state === 'STOP') {
-                video.srcObject = null;
-                video.src = agentManager && agentManager.agent.idle_video ? agentManager.agent.idle_video : '';
-              } else {
-                video.src = '';
-                if (agentStream) video.srcObject = agentStream;
+    async function connect() {
+      if (connectPromise) return connectPromise;
+      if (manager && manager.getConnectionState() === 'connected') return;
+
+      connectPromise = (async function () {
+        setConnectionState('connecting');
+        if (!manager) {
+          const sdk = await import(SDK_URL);
+          manager = await sdk.createAgentManager(AGENT_ID, {
+            auth: { type: 'key', clientKey: CLIENT_KEY },
+            callbacks: {
+              onSrcObjectReady(stream) {
+                videoStream = stream;
+                elements.video.src = '';
+                elements.video.srcObject = stream;
+                elements.video.hidden = false;
+                elements.placeholder.hidden = true;
+                elements.video.play().catch(function () {});
+              },
+              onVideoStateChange(state) {
+                if (state === 'STOP') {
+                  elements.video.srcObject = null;
+                  elements.video.src = manager && manager.agent.idle_video ? manager.agent.idle_video : '';
+                } else {
+                  elements.video.src = '';
+                  if (videoStream) elements.video.srcObject = videoStream;
+                }
+              },
+              onConnectionStateChange(state, reason) {
+                setConnectionState(state, reason);
+                if (state === 'disconnected' || state === 'closed' || state === 'fail') {
+                  elements.video.srcObject = null;
+                  elements.video.removeAttribute('src');
+                  elements.video.load();
+                  elements.video.hidden = true;
+                  elements.placeholder.hidden = false;
+                }
+              },
+              onNewMessage: handleNewMessages,
+              onError(error) {
+                elements.status.textContent = error && error.message
+                  ? 'Coach connection issue: ' + error.message
+                  : 'The coach had a connection issue. Try again.';
+                elements.statusPill.classList.add('error');
               }
-            },
-            onConnectionStateChange(state, reason) {
-              setConnectionState(state, reason);
-              if (state === 'disconnected' || state === 'closed' || state === 'fail') {
-                video.srcObject = null;
-                video.removeAttribute('src');
-                video.load();
-                video.hidden = true;
-                videoPlaceholder.hidden = false;
-              }
-            },
-            onNewMessage: handleNewMessages,
-            onError(error) {
-              connectionStatus.textContent = error && error.message
-                ? 'Coach connection issue: ' + error.message
-                : 'The coach had a connection issue. Try again.';
-              connectionIndicator.classList.add('error');
             }
+          });
+        }
+        await manager.connect();
+        setConnectionState(manager.getConnectionState());
+        if (elements.micButton) {
+          const expressive = manager.agent.avatar && manager.agent.avatar.type === 'expressive';
+          elements.micButton.disabled = !expressive;
+          if (!expressive && elements.micHelp) {
+            elements.micHelp.textContent = 'Voice input is not enabled for this agent. Type your answer below.';
           }
-        });
+        }
+      })();
+
+      try {
+        await connectPromise;
+      } catch (error) {
+        setConnectionState('fail');
+        elements.status.textContent = 'Could not connect. Check D-ID access for this website and try again.';
+        elements.connectButton.disabled = false;
+        console.error('D-ID connection failed:', error);
+        throw error;
+      } finally {
+        connectPromise = null;
       }
-      await agentManager.connect();
-      setConnectionState(agentManager.getConnectionState());
-      if (agentManager.agent.avatar && agentManager.agent.avatar.type === 'expressive') {
-        micButton.disabled = false;
-      } else {
-        micButton.disabled = true;
-        micHelp.textContent = 'Voice input is not enabled for this agent. Type your answer below.';
+    }
+
+    async function ask(message) {
+      if (!manager || manager.getConnectionState() !== 'connected') {
+        throw new Error('Connect to the coach before sending a message.');
       }
-    })();
+      if (answerWaiter) throw new Error('The coach is still responding.');
 
-    try {
-      await connectPromise;
-    } catch (error) {
-      setConnectionState('fail');
-      connectionStatus.textContent = 'Could not connect. Check D-ID access for this website and try again.';
-      connectButton.disabled = false;
-      console.error('D-ID connection failed:', error);
-      throw error;
-    } finally {
-      connectPromise = null;
+      const answerPromise = new Promise(function (resolve, reject) {
+        const timer = setTimeout(function () {
+          answerWaiter = null;
+          reject(new Error('The coach did not finish responding in time.'));
+        }, 120000);
+        answerWaiter = { resolve, reject, timer };
+      });
+
+      try {
+        await manager.chat(message);
+        return await answerPromise;
+      } catch (error) {
+        if (answerWaiter) {
+          clearTimeout(answerWaiter.timer);
+          answerWaiter = null;
+        }
+        throw error;
+      }
     }
-  }
 
-  function askCoachAndWait(message) {
-    if (!agentManager || agentManager.getConnectionState() !== 'connected') {
-      return Promise.reject(new Error('Connect to the coach before sending a message.'));
+    async function restart() {
+      if (manager && manager.getConnectionState() === 'connected') {
+        await manager.disconnect();
+      }
+      await connect();
     }
-    if (answerWaiter) return Promise.reject(new Error('The coach is still responding.'));
 
-    const answerPromise = new Promise(function (resolve, reject) {
-      const timer = setTimeout(function () {
-        answerWaiter = null;
-        reject(new Error('The coach did not finish responding in time.'));
-      }, 120000);
-      answerWaiter = { resolve, reject, timer };
+    function getManager() {
+      return manager;
+    }
+
+    elements.connectButton.addEventListener('click', function () {
+      connect().catch(function () {});
     });
 
-    return agentManager.chat(message).then(function () {
-      return answerPromise;
-    }).catch(function (error) {
-      if (answerWaiter) {
-        clearTimeout(answerWaiter.timer);
-        answerWaiter = null;
-      }
-      throw error;
-    });
+    return { connect, ask, restart, getManager };
   }
 
-  connectButton.addEventListener('click', function () {
-    ensureConnected().catch(function () {});
+  const interviewCoach = createCoach({
+    video: $('coach-video'),
+    placeholder: $('video-placeholder'),
+    status: $('connection-status'),
+    statusPill: document.querySelector('#interview .video-status'),
+    connectButton,
+    buttonText: 'Connect coach',
+    chatLog,
+    emptyChat,
+    micButton,
+    micHelp
   });
+
+  const resumeCoach = createCoach(RESUME_ELEMENTS);
 
   chatForm.addEventListener('submit', async function (event) {
     event.preventDefault();
@@ -253,13 +286,14 @@
     chatInput.disabled = true;
     chatInput.value = '';
     try {
-      await askCoachAndWait(message);
+      await interviewCoach.ask(message);
     } catch (error) {
       console.error('D-ID message failed:', error);
-      connectionStatus.textContent = 'Message not sent. Try again when your coach is connected.';
-      connectionIndicator.classList.add('error');
+      $('connection-status').textContent = 'Message not sent. Try again when your coach is connected.';
+      document.querySelector('#interview .video-status').classList.add('error');
     } finally {
-      const connected = agentManager && agentManager.getConnectionState() === 'connected';
+      const manager = interviewCoach.getManager();
+      const connected = manager && manager.getConnectionState() === 'connected';
       chatInput.disabled = !connected;
       sendButton.disabled = !connected;
       if (connected) chatInput.focus();
@@ -267,29 +301,30 @@
   });
 
   micButton.addEventListener('click', async function () {
-    if (!agentManager || agentManager.getConnectionState() !== 'connected') return;
-    if (microphoneStream) {
+    const manager = interviewCoach.getManager();
+    if (!manager || manager.getConnectionState() !== 'connected') return;
+    if (interviewMicStream) {
       try {
-        await agentManager.unpublishMicrophoneStream();
+        await manager.unpublishMicrophoneStream();
       } catch (error) {
         console.error('Could not stop microphone:', error);
       }
-      microphoneStream.getTracks().forEach((track) => track.stop());
-      microphoneStream = null;
+      interviewMicStream.getTracks().forEach((track) => track.stop());
+      interviewMicStream = null;
       micButton.classList.remove('active');
       micButton.innerHTML = '<span aria-hidden="true">●</span> Enable mic';
       micHelp.textContent = 'Microphone off. You can keep typing or turn it back on.';
       return;
     }
     try {
-      microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      await agentManager.publishMicrophoneStream(microphoneStream);
+      interviewMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      await manager.publishMicrophoneStream(interviewMicStream);
       micButton.classList.add('active');
       micButton.innerHTML = '<span aria-hidden="true">●</span> Mute mic';
       micHelp.textContent = 'Microphone on. Speak naturally, or mute it at any time.';
     } catch (error) {
-      if (microphoneStream) microphoneStream.getTracks().forEach((track) => track.stop());
-      microphoneStream = null;
+      if (interviewMicStream) interviewMicStream.getTracks().forEach((track) => track.stop());
+      interviewMicStream = null;
       micHelp.textContent = 'Microphone unavailable. Check browser permission or type your answer.';
       console.error('Microphone setup failed:', error);
     }
@@ -404,26 +439,27 @@
     analyzeButton.disabled = true;
     readButton.disabled = true;
     feedbackPanel.hidden = false;
-    feedbackCopy.textContent = 'Connecting to the AI coach…';
+    feedbackCopy.textContent = 'Connecting to your separate resume coach…';
     feedbackPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     try {
-      await ensureConnected();
+      if (resumeReviewStarted) await resumeCoach.restart();
+      else await resumeCoach.connect();
       const parts = splitResume(text, RESUME_PART_SIZE);
       const role = roleInput.value.trim() || 'a student or entry-level role';
-      quietResumeReview = true;
       let finalAnswer = '';
 
       for (let index = 0; index < parts.length; index += 1) {
         const partNumber = index + 1;
         const isFinal = partNumber === parts.length;
-        setOcrStatus('Reviewing with the AI coach… part ' + partNumber + ' of ' + parts.length + '.');
+        setOcrStatus('Reviewing with your separate AI coach… part ' + partNumber + ' of ' + parts.length + '.');
         let prompt;
         if (isFinal) {
-          prompt = 'This is the final part (' + partNumber + ' of ' + parts.length + ') of my resume. Review the full resume shared in our conversation for the target role: ' + role + '. Give me useful, concise feedback in five labeled sections: strengths; the three highest-priority improvements; fit for the target role; formatting and ATS readability; and two sample bullet rewrites using only facts from my resume. Be specific, encouraging, and honest. Do not invent achievements, numbers, skills, or experience. Do not repeat private contact information. Final resume text part: ' + parts[index];
+          prompt = 'This is the final part (' + partNumber + ' of ' + parts.length + ') of my resume. Review the full resume shared in this conversation for the target role: ' + role + '. Give concise feedback in five labeled sections: strengths; the three highest-priority improvements; fit for the target role; formatting and ATS readability; and two sample bullet rewrites using only facts from my resume. Be specific, encouraging, and honest. Do not invent achievements, numbers, skills, or experience. Do not repeat private contact information. Final resume text part: ' + parts[index];
         } else {
           prompt = 'I am sharing resume text for a review. This is part ' + partNumber + ' of ' + parts.length + '. Keep it as context for the next part. Do not review it yet; reply only that you received this part. Resume text: ' + parts[index];
         }
-        finalAnswer = await askCoachAndWait(prompt);
+        resumeReviewStarted = true;
+        finalAnswer = await resumeCoach.ask(prompt);
       }
 
       feedbackCopy.textContent = finalAnswer || 'The AI coach finished, but did not return written suggestions. Please try again.';
@@ -434,24 +470,27 @@
       setOcrStatus('The AI review did not complete. Your resume text is still here so you can try again.');
       console.error('Resume analysis failed:', error);
     } finally {
-      quietResumeReview = false;
       delete analyzeButton.dataset.busy;
       updateAnalyzeButton();
       readButton.disabled = !selectedFile;
     }
   });
 
-  function stopMicrophone() {
-    if (!microphoneStream) return;
-    if (agentManager) agentManager.unpublishMicrophoneStream().catch(function () {});
-    microphoneStream.getTracks().forEach((track) => track.stop());
-    microphoneStream = null;
+  function stopInterviewMicrophone() {
+    if (!interviewMicStream) return;
+    const manager = interviewCoach.getManager();
+    if (manager) manager.unpublishMicrophoneStream().catch(function () {});
+    interviewMicStream.getTracks().forEach((track) => track.stop());
+    interviewMicStream = null;
   }
 
   window.addEventListener('pagehide', function () {
     clearPreviewUrl();
-    stopMicrophone();
-    if (agentManager) agentManager.disconnect().catch(function () {});
+    stopInterviewMicrophone();
+    const interviewManager = interviewCoach.getManager();
+    const resumeManager = resumeCoach.getManager();
+    if (interviewManager) interviewManager.disconnect().catch(function () {});
+    if (resumeManager) resumeManager.disconnect().catch(function () {});
   });
 
   updateAnalyzeButton();
