@@ -1,6 +1,6 @@
 (function () {
-  const CLIENT_KEY = 'ck_DIbv1nRL3kwV4_chhbGzo';
-  const AGENT_ID = 'v2_agt_C8oXYQA-';
+  const CLIENT_KEY = 'ck_PZo9UOBb1iERu5ziJ7HBA';
+  const AGENT_ID = 'v2_agt_B2apu-z6';
   const SDK_URL = 'https://cdn.jsdelivr.net/npm/@d-id/client-sdk@3.0.10/+esm';
   const RESUME_LIMIT = 6000;
   const RESUME_PART_SIZE = 1100;
